@@ -136,7 +136,8 @@ function nlsolve!(
 
     apply_predictor!(nlsolver, integrator)
     initialize!(nlsolver, integrator)
-    nlsolver.status = check_div′ ? Divergence : Convergence
+    # Wrapped solvers still need to converge when early divergence detection is disabled.
+    nlsolver.status = (check_div′ || nlsolver.alg isa NonlinearSolveAlg) ? Divergence : Convergence
     η = get_new_W!(nlsolver) ? initial_η(nlsolver, integrator) : nlsolver.ηold
 
     ndz = one(η)

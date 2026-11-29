@@ -1,4 +1,5 @@
 using OrdinaryDiffEqBDF, OrdinaryDiffEqSDIRK, OrdinaryDiffEqRosenbrock
+using OrdinaryDiffEqCore: loopheader!, perform_step!
 using OrdinaryDiffEqNonlinearSolve
 using OrdinaryDiffEqNonlinearSolve: NonlinearSolveAlg
 using NonlinearSolve: DFSane, NewtonRaphson, Broyden
@@ -78,5 +79,47 @@ end
         )
         @test SciMLBase.successful_retcode(sol)
         @test relerr(sol, ref) < 1.0e-4
+    end
+end
+
+@testset "iteration exhaustion with early divergence detection disabled" begin
+    @testset "a stale Jacobian is refreshed before accepting a stage" begin
+        function rhs!(du, u, p, t)
+            du .= (3 - 4t) .* u
+            return nothing
+        end
+        prob = ODEProblem(rhs!, [1.0], (0.0, 2.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; autodiff = AutoFiniteDiff()); check_div = false
+            )
+        )
+        integ = init(prob, alg; dt = 1.0, dtmax = 1.0, abstol = 1.0, reltol = 1.0e-3)
+        step!(integ)
+        @test integ.t == 1.0
+        @test only(integ.u) ≈ 1 / 2
+
+        # Inspect the second unit step before the adaptive controller can reduce dt.
+        set_proposed_dt!(integ, 1.0)
+        loopheader!(integ)
+        @test integ.dt == 1.0
+        perform_step!(integ, integ.cache)
+        @test !integ.force_stepfail
+        @test only(integ.u) ≈ 1 / 12
+        @test integ.stats.njacs == 2
+    end
+
+    @testset "an out-of-place stage without a root fails within the budget" begin
+        # A unit backward Euler step from zero requires u = 1 + u².
+        prob = ODEProblem((u, p, t) -> 1 .+ u .^ 2, [0.0], (0.0, 1.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; autodiff = AutoFiniteDiff()); max_iter = 1, check_div = false
+            )
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 0.0
+        @test sol.stats.nnonliniter == 1
     end
 end
