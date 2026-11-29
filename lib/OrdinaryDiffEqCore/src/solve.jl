@@ -1032,7 +1032,7 @@ Base.@constprop :aggressive function _ode_init(
         end
     end
 
-    controller_cache = setup_controller_cache(_alg, cache, controller, EEstT, disco_probs)
+    controller_cache = setup_controller_cache(_alg, cache, controller, EEstT, disco_probs, QT)
 
     is_disco_step = false
     disco_checkpoint = zero(t)

@@ -202,6 +202,8 @@ setup_controller_cache(alg, cache, controller::AbstractController) =
     setup_controller_cache(alg, cache, controller, Float64, IntervalNonlinearProblem[])
 setup_controller_cache(alg, cache, controller::AbstractController, ::Type{E}) where {E} =
     setup_controller_cache(alg, cache, controller, E, IntervalNonlinearProblem[])
+setup_controller_cache(alg, cache, controller, ::Type{E}, disco_probs, ::Type) where {E} =
+    setup_controller_cache(alg, cache, controller, E, disco_probs)
 
 """
     accept_step_controller(integrator, alg)::Bool
@@ -827,7 +829,19 @@ mutable struct PIControllerCache{T, E, NLPType} <: AbstractControllerCache
     EEst::E
 end
 
-function setup_controller_cache(alg, cache, controller::PIController, ::Type{E}, disco_probs) where {E}
+_pi_bound_type(::Type{T}, bounds) where {T} = T
+function _pi_bound_type(::Type{T}, bounds) where {T <: Union{Float16, Float32}}
+    # PI updates use reciprocals of the step bounds in both acceptance and rejection.
+    fits = all(bounds) do bound
+        !isfinite(bound) || (isfinite(T(bound)) && (iszero(bound) || isfinite(inv(T(bound)))))
+    end
+    return fits ? T : _pi_bound_type(widen(T), bounds)
+end
+
+function setup_controller_cache(
+        alg, cache, controller::PIController, ::Type{E}, disco_probs,
+        solve_type::Type = SciMLBase.value(E)
+    ) where {E}
     QT = _resolved_QT(controller.basic)
     if controller.basic isa NamedTuple
         qmin = _override_or_default(controller.basic, Val(:qmin), qmin_default(alg))
@@ -835,14 +849,15 @@ function setup_controller_cache(alg, cache, controller::PIController, ::Type{E},
             # Use the solve and coefficient precision while retaining the range of the bounds.
             QT = float(
                 promote_type(
-                    typeof(controller.beta1), SciMLBase.value(E), typeof(qmin),
+                    solve_type, typeof(controller.beta1), SciMLBase.value(E), typeof(qmin),
                     map(typeof, values(controller.basic))...
                 )
             )
-            if QT === Float16 && qmin isa Rational && qmin > 0 && !isfinite(inv(Float16(qmin)))
-                # The controller also needs to represent the reciprocal of its lower bound.
-                QT = Float32
-            end
+            qmax = _override_or_default(controller.basic, Val(:qmax), qmax_default(alg))
+            qmax_first_step = _override_or_default(
+                controller.basic, Val(:qmax_first_step), qmax_first_step_default(alg)
+            )
+            QT = _pi_bound_type(QT, (qmin, qmax, qmax_first_step))
         end
     end
     basic = resolve_basic(controller.basic, alg, QT; disco_probs)
@@ -1370,8 +1385,14 @@ mutable struct CompositeControllerCache{T, E} <: AbstractControllerCache
     EEst::E
 end
 
-function setup_controller_cache(alg::CompositeAlgorithm, caches::CompositeCache, cc::CompositeController, ::Type{E}, disco_probs) where {E}
-    sub = map((alg, cache, controller) -> setup_controller_cache(alg, cache, controller, E, disco_probs), alg.algs, caches.caches, cc.controllers)
+function setup_controller_cache(
+        alg::CompositeAlgorithm, caches::CompositeCache, cc::CompositeController, ::Type{E},
+        disco_probs, solve_type::Type = SciMLBase.value(E)
+    ) where {E}
+    sub = map(
+        (alg, cache, controller) -> setup_controller_cache(alg, cache, controller, E, disco_probs, solve_type),
+        alg.algs, caches.caches, cc.controllers
+    )
     return CompositeControllerCache{typeof(sub), E}(sub, oneunit(E))
 end
 
@@ -1499,14 +1520,17 @@ for accessor in (
     end
 end
 
-function setup_controller_cache(alg::CompositeAlgorithm, caches::DefaultCache, controller::CompositeController, ::Type{E}, disco_probs) where {E}
+function setup_controller_cache(
+        alg::CompositeAlgorithm, caches::DefaultCache, controller::CompositeController, ::Type{E},
+        disco_probs, solve_type::Type = SciMLBase.value(E)
+    ) where {E}
     sub = (
-        setup_controller_cache(alg.algs[1], caches, controller.controllers[1], E, disco_probs),
-        setup_controller_cache(alg.algs[2], caches, controller.controllers[2], E, disco_probs),
-        setup_controller_cache(alg.algs[3], caches, controller.controllers[3], E, disco_probs),
-        setup_controller_cache(alg.algs[4], caches, controller.controllers[4], E, disco_probs),
-        setup_controller_cache(alg.algs[5], caches, controller.controllers[5], E, disco_probs),
-        setup_controller_cache(alg.algs[6], caches, controller.controllers[6], E, disco_probs),
+        setup_controller_cache(alg.algs[1], caches, controller.controllers[1], E, disco_probs, solve_type),
+        setup_controller_cache(alg.algs[2], caches, controller.controllers[2], E, disco_probs, solve_type),
+        setup_controller_cache(alg.algs[3], caches, controller.controllers[3], E, disco_probs, solve_type),
+        setup_controller_cache(alg.algs[4], caches, controller.controllers[4], E, disco_probs, solve_type),
+        setup_controller_cache(alg.algs[5], caches, controller.controllers[5], E, disco_probs, solve_type),
+        setup_controller_cache(alg.algs[6], caches, controller.controllers[6], E, disco_probs, solve_type),
     )
     return CompositeControllerCache{typeof(sub), E}(sub, oneunit(E))
 end

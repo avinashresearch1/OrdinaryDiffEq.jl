@@ -1,6 +1,6 @@
 using OrdinaryDiffEqTsit5, ODEProblemLibrary, DiffEqDevTools, Test
 using OrdinaryDiffEqRosenbrock, ADTypes
-using OrdinaryDiffEqCore: PIController, get_EEst, get_qmin
+using OrdinaryDiffEqCore: PIController, get_EEst, get_qmin, get_qmax_first_step
 using SciMLBase: successful_retcode
 
 testTol = 0.2
@@ -28,7 +28,7 @@ end
             @test integrator.controller_cache.errold isa T
             step!(integrator)
             @test get_EEst(integrator) isa T
-            @test 0 < get_EEst(integrator) < 1
+            @test T(1.0e-24) < get_EEst(integrator) < T(1.0e-21)
             solve!(integrator)
             sol = integrator.sol
             @test successful_retcode(sol)
@@ -40,17 +40,37 @@ end
     @testset "Small positive lower bounds" begin
         for (T, qmin, cache_type) in (
                 (Float16, 1 // (1 << 30), Float32),
+                (Float32, UInt128(1) // typemax(UInt128), Float64),
                 (Float32, big(1) // (big(1) << 150), BigFloat),
             )
             prob = ODEProblem((u, p, t) -> -u, one(T), (zero(T), one(T)))
             controller = PIController(T(0.2), T(0.08); qmin)
             integrator = init(prob, Tsit5(); dt = T(0.1), controller)
             @test get_qmin(integrator) isa cache_type
-            @test get_qmin(integrator) == qmin
+            @test get_qmin(integrator) == cache_type(qmin)
             @test isfinite(inv(get_qmin(integrator)))
             solve!(integrator)
             @test successful_retcode(integrator.sol)
         end
+    end
+
+    @testset "First-step growth limit" begin
+        prob = ODEProblem((u, p, t) -> zero(u), Float16(1), (Float16(0), Float16(10)))
+        controller = PIController(Float16(0.2), Float16(0.08); qmax_first_step = 100_000)
+        dt = Float16(2.0^-15)
+        integrator = init(prob, Tsit5(); dt, dtmax = Float16(10), controller)
+        @test get_qmax_first_step(integrator) == 100_000
+        step!(integrator)
+        @test get_proposed_dt(integrator) ≈ Float16(100_000 * Float64(dt))
+    end
+
+    @testset "Different state and time types" begin
+        prob = ODEProblem((du, u, p, t) -> (du[1] = -u[1]), Float32[1], (0.0, 1.0))
+        controller = PIController(0.2f0, 0.08f0)
+        integrator = init(prob, Tsit5(); dt = 0.1, controller)
+        @test get_EEst(integrator) isa Float32
+        @test integrator.controller_cache.q11 isa Float64
+        @test integrator.controller_cache.errold isa Float64
     end
 end
 
