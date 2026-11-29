@@ -829,6 +829,10 @@ end
 
 function setup_controller_cache(alg, cache, controller::PIController, ::Type{E}, disco_probs) where {E}
     QT = _resolved_QT(controller.basic)
+    if controller.basic isa NamedTuple && QT <: Rational
+        # Rational bounds are exact constants, but the PI update stores noninteger powers.
+        QT = float(promote_type(typeof(controller.beta1), E))
+    end
     basic = resolve_basic(controller.basic, alg, QT; disco_probs)
     resolved = PIController{typeof(basic), QT}(
         basic, QT(controller.beta1), QT(controller.beta2), QT(controller.qoldinit)

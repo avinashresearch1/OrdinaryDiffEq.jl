@@ -18,6 +18,7 @@ using OrdinaryDiffEqExplicitRK, OrdinaryDiffEqFeagin, OrdinaryDiffEqHighOrderRK,
         @testset "$(typeof(alg))" for alg in algs
             sol = solve(prob, alg, dt = 1u"s" / 10)
             @test successful_retcode(sol)
+            @test eltype(sol.t) === typeof(first(prob.tspan))
         end
 
         sol = solve(prob, ExplicitRK(), dt = 1u"s" / 10)
@@ -34,6 +35,7 @@ using OrdinaryDiffEqExplicitRK, OrdinaryDiffEqFeagin, OrdinaryDiffEqHighOrderRK,
         @testset "$(typeof(alg))" for alg in algs
             sol = solve(prob, alg, dt = 1u"s" / 10)
             @test successful_retcode(sol)
+            @test eltype(sol.t) === typeof(first(prob.tspan))
         end
 
         sol = solve(prob, ExplicitRK(), dt = 1u"s" / 10)
@@ -95,7 +97,11 @@ end
         prob2 = ODEProblem((u, t, p) -> (-0.2u"1/s" * u[1]), u0, tspan)
         prob3 = ODEProblem((u, t, p) -> [-0.2u"1/s" * u[1]], [u0], tspan)
         for prob in [prob1, prob2, prob3]
-            @test successful_retcode(solve(prob, Tsit5()))
+            sol = solve(prob, Tsit5(); abstol = 1.0e-9, reltol = 1.0e-9)
+            @test successful_retcode(sol)
+            @test eltype(sol.t) === typeof(first(tspan))
+            @test sol.t[end] === last(tspan)
+            @test first(sol.u[end]) ≈ u0 * exp(-2)
         end
     end
 end

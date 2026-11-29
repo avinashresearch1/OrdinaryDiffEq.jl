@@ -1,5 +1,6 @@
 using OrdinaryDiffEqTsit5, ODEProblemLibrary, DiffEqDevTools, Test
 using OrdinaryDiffEqRosenbrock, ADTypes
+using OrdinaryDiffEqCore: PIController, get_EEst, get_qmin
 using SciMLBase: successful_retcode
 
 testTol = 0.2
@@ -9,6 +10,25 @@ dts = (1 // 2) .^ (7:-1:3)
     prob = (ODEProblemLibrary.prob_ode_linear, ODEProblemLibrary.prob_ode_2Dlinear)[i]
     sim = test_convergence(dts, prob, Tsit5())
     @test abs(sim.𝒪est[:l2] - 5) < testTol + 0.2
+end
+
+@testset "Adaptive Tsit5 with rational qmin" begin
+    for T in (Float32, Float64)
+        prob = ODEProblem((u, p, t) -> T(1.0e-20) * t^4, zero(T), (zero(T), one(T)))
+        controller = PIController(T(0.2), T(0.08); qmin = 1 // 5)
+        for options in ((;), (; controller))
+            integrator = init(prob, Tsit5(); dt = T(0.1), options...)
+            @test get_qmin(integrator) === T(1 // 5)
+            @test get_EEst(integrator) isa T
+            @test integrator.controller_cache.q11 isa T
+            @test integrator.controller_cache.errold isa T
+            solve!(integrator)
+            sol = integrator.sol
+            @test successful_retcode(sol)
+            @test sol.t[end] === one(T)
+            @test sol.u[end] ≈ T(2.0e-21) rtol = 100eps(T) atol = 0
+        end
+    end
 end
 
 @testset "AutoTsit5 stiffness switch" begin
