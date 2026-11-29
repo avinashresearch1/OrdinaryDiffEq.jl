@@ -122,4 +122,18 @@ end
         @test sol.t[end] == 0.0
         @test sol.stats.nnonliniter == 1
     end
+
+    @testset "an unmoved iterate at a root still converges" begin
+        rhs(u, p, t) = t <= 1 ? 1 .- 2 .* u : 1 .+ u .^ 2
+        prob = ODEProblem(rhs, [0.0], (0.0, 2.0))
+        alg = ImplicitEuler(
+            nlsolve = NonlinearSolveAlg(
+                NewtonRaphson(; autodiff = AutoFiniteDiff()); max_iter = 5, check_div = false
+            )
+        )
+        sol = solve(prob, alg; adaptive = false, dt = 1.0)
+        @test sol.retcode == ReturnCode.ConvergenceFailure
+        @test sol.t[end] == 1.0
+        @test only(sol.u[end]) ≈ 1 / 3
+    end
 end

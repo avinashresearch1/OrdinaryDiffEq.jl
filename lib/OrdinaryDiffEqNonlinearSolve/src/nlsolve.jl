@@ -18,8 +18,10 @@ function _uninformative_step(nlsolver::NLSolver{<:NonlinearSolveAlg}, ndz)
     # `force_stop`/`nsteps` for `not_terminated` to read): a zero `ndz` there means a
     # complete inner solve returned the iterate unchanged, which is genuine convergence.
     nlcache isa NonlinearSolveNoInitCache && return false
-    return (iszero(ndz) && NonlinearSolveBase.not_terminated(nlcache)) ||
-        nlsolver.cache.stalled
+    # Without early divergence detection, the freshly evaluated residual must
+    # distinguish an unmoved iterate at a root from a failed trial step.
+    return nlsolver.cache.stalled ||
+        (check_div(nlsolver) && iszero(ndz) && NonlinearSolveBase.not_terminated(nlcache))
 end
 
 """
