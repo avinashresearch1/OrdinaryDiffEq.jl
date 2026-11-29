@@ -104,14 +104,24 @@ function resolve_basic(
         overrides::NamedTuple, alg, ::Type{QT};
         disco_probs = IntervalNonlinearProblem[]
     ) where {QT}
+    return _convert_basic_options(_basic_option_values(overrides, alg), overrides, QT, disco_probs)
+end
+
+function _basic_option_values(overrides, alg)
+    return (
+        qmin = _override_or_default(overrides, Val(:qmin), qmin_default(alg)),
+        qmax = _override_or_default(overrides, Val(:qmax), qmax_default(alg)),
+        qmax_first_step = _override_or_default(overrides, Val(:qmax_first_step), qmax_first_step_default(alg)),
+        gamma = _override_or_default(overrides, Val(:gamma), gamma_default(alg)),
+        qsteady_min = _override_or_default(overrides, Val(:qsteady_min), qsteady_min_default(alg)),
+        qsteady_max = _override_or_default(overrides, Val(:qsteady_max), qsteady_max_default(alg)),
+        failfactor = _override_or_default(overrides, Val(:failfactor), failfactor_default(alg)),
+    )
+end
+
+function _convert_basic_options(options, overrides, ::Type{QT}, disco_probs) where {QT}
     return CommonControllerOptions{QT, eltype(disco_probs)}(
-        QT(_override_or_default(overrides, Val(:qmin), qmin_default(alg))),
-        QT(_override_or_default(overrides, Val(:qmax), qmax_default(alg))),
-        QT(_override_or_default(overrides, Val(:qmax_first_step), qmax_first_step_default(alg))),
-        QT(_override_or_default(overrides, Val(:gamma), gamma_default(alg))),
-        QT(_override_or_default(overrides, Val(:qsteady_min), qsteady_min_default(alg))),
-        QT(_override_or_default(overrides, Val(:qsteady_max), qsteady_max_default(alg))),
-        QT(_override_or_default(overrides, Val(:failfactor), failfactor_default(alg))),
+        map(QT, values(options))...,
         Bool(_override_or_default(overrides, Val(:discontinuity_detection), false)),
         disco_probs
     )
@@ -829,13 +839,17 @@ mutable struct PIControllerCache{T, E, NLPType} <: AbstractControllerCache
     EEst::E
 end
 
-_pi_bound_type(::Type{T}, bounds) where {T} = T
-function _pi_bound_type(::Type{T}, bounds) where {T <: Union{Float16, Float32}}
-    # PI updates use reciprocals of the step bounds in both acceptance and rejection.
-    fits = all(bounds) do bound
-        !isfinite(bound) || (isfinite(T(bound)) && (iszero(bound) || isfinite(inv(T(bound)))))
+_pi_cache_type(::Type{T}, options, coefficients) where {T} = T
+function _pi_cache_type(::Type{T}, options, coefficients) where {T <: Union{Float16, Float32}}
+    # Keep finite inputs and nonzero history before the PI update and retry divisions.
+    fits = all((values(options)..., coefficients...)) do value
+        !isfinite(value) || (isfinite(T(value)) && (iszero(value) || !iszero(T(value))))
     end
-    return fits ? T : _pi_bound_type(widen(T), bounds)
+    divisors = (options.qmin, options.qmax, options.qmax_first_step, options.gamma, options.failfactor)
+    reciprocals_fit = all(divisors) do value
+        !isfinite(value) || iszero(value) || isfinite(inv(T(value)))
+    end
+    return fits && reciprocals_fit ? T : _pi_cache_type(widen(T), options, coefficients)
 end
 
 function setup_controller_cache(
@@ -844,23 +858,21 @@ function setup_controller_cache(
     ) where {E}
     QT = _resolved_QT(controller.basic)
     if controller.basic isa NamedTuple
-        qmin = _override_or_default(controller.basic, Val(:qmin), qmin_default(alg))
-        if qmin isa Rational || QT <: Rational
+        options = _basic_option_values(controller.basic, alg)
+        if options.qmin isa Rational || QT <: Rational
             # Use the solve and coefficient precision while retaining the range of the bounds.
             QT = float(
                 promote_type(
-                    solve_type, typeof(controller.beta1), SciMLBase.value(E), typeof(qmin),
-                    map(typeof, values(controller.basic))...
+                    solve_type, typeof(controller.beta1), SciMLBase.value(E),
+                    map(typeof, values(options))...
                 )
             )
-            qmax = _override_or_default(controller.basic, Val(:qmax), qmax_default(alg))
-            qmax_first_step = _override_or_default(
-                controller.basic, Val(:qmax_first_step), qmax_first_step_default(alg)
-            )
-            QT = _pi_bound_type(QT, (qmin, qmax, qmax_first_step))
+            QT = _pi_cache_type(QT, options, (controller.beta1, controller.beta2, controller.qoldinit))
         end
+        basic = _convert_basic_options(options, controller.basic, QT, disco_probs)
+    else
+        basic = resolve_basic(controller.basic, alg, QT; disco_probs)
     end
-    basic = resolve_basic(controller.basic, alg, QT; disco_probs)
     resolved = PIController{typeof(basic), QT}(
         basic, QT(controller.beta1), QT(controller.beta2), QT(controller.qoldinit)
     )

@@ -1,6 +1,7 @@
 using OrdinaryDiffEqTsit5, ODEProblemLibrary, DiffEqDevTools, Test
 using OrdinaryDiffEqRosenbrock, ADTypes
-using OrdinaryDiffEqCore: PIController, get_EEst, get_qmin, get_qmax_first_step
+using OrdinaryDiffEqCore: CompositeController, PIController, get_EEst, get_qmin,
+    get_qmax_first_step, post_newton_controller!
 using SciMLBase: successful_retcode
 
 testTol = 0.2
@@ -64,6 +65,29 @@ end
         @test get_proposed_dt(integrator) ≈ Float16(100_000 * Float64(dt))
     end
 
+    @testset "Finite retry timestep" begin
+        prob = ODEProblem((u, p, t) -> -u, Float16(1), (Float16(0), Float16(10)))
+        controller = PIController(Float16(0.2), Float16(0.08); failfactor = 100_000)
+        integrator = init(prob, Tsit5(); dt = Float16(1), controller)
+        post_newton_controller!(integrator, Tsit5())
+        @test integrator.dt === Float16(1 // 100_000)
+    end
+
+    @testset "Positive PI history initializer" begin
+        prob = ODEProblem((u, p, t) -> -8u, Float16(1), (Float16(0), Float16(1)))
+        qoldinit = 1 // (1 << 30)
+        controller = PIController(1 // 5, 1 // 10; qoldinit)
+        dt = Float16(0.1)
+        integrator = init(prob, Tsit5(); dt, controller, abstol = Float16(0.01), reltol = Float16(0.01))
+        @test integrator.controller_cache.errold == qoldinit
+        step!(integrator)
+        error = Float64(get_EEst(integrator))
+        @test integrator.t === dt
+        @test 0 < error < 1
+        ratio = clamp(error^0.2 / Float64(qoldinit)^0.1 / 0.9, 1 / 10_000, 5)
+        @test get_proposed_dt(integrator) ≈ Float16(Float64(dt) / ratio) rtol = 0.01
+    end
+
     @testset "Different state and time types" begin
         prob = ODEProblem((du, u, p, t) -> (du[1] = -u[1]), Float32[1], (0.0, 1.0))
         controller = PIController(0.2f0, 0.08f0)
@@ -71,6 +95,12 @@ end
         @test get_EEst(integrator) isa Float32
         @test integrator.controller_cache.q11 isa Float64
         @test integrator.controller_cache.errold isa Float64
+
+        alg = AutoTsit5(Rosenbrock23(autodiff = AutoFiniteDiff()))
+        composite = CompositeController((controller, controller))
+        integrator = init(prob, alg; dt = 0.1, controller = composite)
+        @test get_EEst(integrator) isa Float32
+        @test all(cache -> cache.q11 isa Float64, integrator.controller_cache.caches)
     end
 end
 
