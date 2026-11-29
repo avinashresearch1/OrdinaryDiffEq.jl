@@ -16,7 +16,8 @@ end
     for T in (Float32, Float64)
         prob = ODEProblem((u, p, t) -> T(1.0e-20) * t^4, zero(T), (zero(T), one(T)))
         controller = PIController(T(0.2), T(0.08); qmin = 1 // 5)
-        for options in ((;), (; controller))
+        mixed_controller = PIController(T(0.2), T(0.08); qmin = 1 // 5, qmax = 10.0f0)
+        for options in ((;), (; controller), (; controller = mixed_controller))
             integrator = init(prob, Tsit5(); dt = T(0.1), options...)
             @test get_qmin(integrator) === T(1 // 5)
             @test get_EEst(integrator) isa T
