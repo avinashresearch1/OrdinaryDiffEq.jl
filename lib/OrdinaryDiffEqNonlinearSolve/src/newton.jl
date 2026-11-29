@@ -462,7 +462,8 @@ function relax!(dz, nlsolver::AbstractNLSolver, integrator::DEIntegrator, f::TF,
         ϕ0, dϕ0 = ϕdϕ(zero(α0))
         step_size, merit = linesearch(ϕ, dϕ, ϕdϕ, α0, ϕ0, dϕ0)
         full = full_merit[]
-        if full !== nothing && isfinite(full) && !(merit < full)
+        if full isa Real && isfinite(full) && merit isa Real &&
+           (!isfinite(merit) || full < merit)
             step_size = α0
         end
         @.. dz = dz * step_size
