@@ -189,3 +189,59 @@ end
         @test SciMLBase.successful_retcode(sol)
     end
 end
+
+@testset "OverrideInit for DAEs" begin
+    function residual(du, u, p, t)
+        return [du[1] - p * u[1], u[2] - u[1]]
+    end
+    function residual!(out, du, u, p, t)
+        out[1] = du[1] - p * u[1]
+        out[2] = u[2] - u[1]
+        return nothing
+    end
+
+    initprob = NonlinearProblem([1.0, 0.0, 0.0, 0.0], 2.0) do x, u1
+        u2, p, du1, du2 = x
+        return [u2 - u1, p - 2, du1 - p * u1, du2 - du1]
+    end
+    state_map(sol) = [sol.prob.p, sol.u[1]]
+    parameter_map(_, sol) = sol.u[2]
+    derivative_map(sol) = sol.u[3:4]
+    legacy_data = SciMLBase.OverrideInitData(initprob, nothing, state_map, parameter_map)
+    h = 0.0625
+
+    for mapped in (false, true)
+        if mapped && !hasproperty(legacy_data, :initializeprob_du0map)
+            @test_skip hasproperty(legacy_data, :initializeprob_du0map)
+            continue
+        end
+        initialization_data = if mapped
+            SciMLBase.OverrideInitData(
+                initprob, nothing, state_map, parameter_map; initializeprob_du0map = derivative_map
+            )
+        else
+            legacy_data
+        end
+
+        for rhs in (residual, residual!)
+            du0 = mapped ? zeros(2) : fill(4.0, 2)
+            f = DAEFunction(rhs; initialization_data)
+            prob = DAEProblem(
+                f, du0, [2.0, 0.0], (0.0, h), 0.0; differential_vars = [true, false]
+            )
+            integ = init(prob, DImplicitEuler(); dt = h, adaptive = false)
+            @test integ.sol.retcode != ReturnCode.InitialFailure
+            @test integ.u ≈ [2.0, 2.0]
+            @test integ.p ≈ 2.0
+            @test integ.du ≈ [4.0, 4.0]
+            @test integ.duprev ≈ [4.0, 4.0]
+            @test integ.k[1] ≈ [4.0, 4.0]
+            @test residual(integ.du, integ.u, integ.p, integ.t) ≈ [0.0, 0.0] atol = 1.0e-9
+            @test du0 == (mapped ? zeros(2) : fill(4.0, 2))
+
+            step!(integ)
+            @test integ.t ≈ h
+            @test integ.u ≈ fill(2 / (1 - 2h), 2)
+        end
+    end
+end

@@ -131,7 +131,8 @@ function _initialize_dae!(
         integrator, prob::AbstractDEProblem,
         alg::OverrideInit, isinplace::Union{Val{true}, Val{false}}
     )
-    initializeprob = prob.f.initialization_data.initializeprob
+    initdata = prob.f.initialization_data
+    initializeprob = initdata.initializeprob
 
     # If it doesn't have autodiff, assume it comes from symbolic system like ModelingToolkit
     # Since then it's the case of not a DAE but has initializeprob
@@ -147,16 +148,30 @@ function _initialize_dae!(
 
     nlsolve_alg = default_nlsolve(alg.nlsolve, isinplace, iu0, initializeprob, isAD)
 
-    u0, p,
-        success = SciMLBase.get_initial_values(
-        prob, integrator, prob.f, alg, isinplace; nlsolve_alg,
-        integrator.opts.abstol, integrator.opts.reltol
-    )
+    if prob isa DAEProblem && hasproperty(initdata, :initializeprob_du0map) &&
+            initdata.initializeprob_du0map !== nothing
+        du0, u0, p, success = SciMLBase.get_initial_values(
+            prob, integrator, prob.f, alg, isinplace; nlsolve_alg,
+            integrator.opts.abstol, integrator.opts.reltol, return_du0 = true
+        )
+    else
+        u0, p, success = SciMLBase.get_initial_values(
+            prob, integrator, prob.f, alg, isinplace; nlsolve_alg,
+            integrator.opts.abstol, integrator.opts.reltol
+        )
+        du0 = nothing
+    end
 
     if isinplace === Val{true}()
         integrator.u .= u0
+        if success && du0 !== nothing
+            integrator.du .= du0
+        end
     elseif isinplace === Val{false}()
         integrator.u = u0
+        if success && du0 !== nothing
+            integrator.du = du0
+        end
     else
         error("Unreachable reached. Report this error.")
     end
