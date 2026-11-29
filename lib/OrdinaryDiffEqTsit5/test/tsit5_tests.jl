@@ -15,14 +15,20 @@ end
 @testset "Adaptive Tsit5 with rational qmin" begin
     for T in (Float32, Float64)
         prob = ODEProblem((u, p, t) -> T(1.0e-20) * t^4, zero(T), (zero(T), one(T)))
-        controller = PIController(T(0.2), T(0.08); qmin = 1 // 5)
-        mixed_controller = PIController(T(0.2), T(0.08); qmin = 1 // 5, qmax = 10.0f0)
-        for options in ((;), (; controller), (; controller = mixed_controller))
-            integrator = init(prob, Tsit5(); dt = T(0.1), options...)
+        controllers = (
+            nothing,
+            PIController(T(0.2), T(0.08); qmin = 1 // 5),
+            PIController(T(0.2), T(0.08); qmin = 1 // 5, qmax = 10.0f0),
+            PIController(T(0.2), T(0.08); qmax = 10.0f0),
+        )
+        for controller in controllers
+            integrator = init(prob, Tsit5(); dt = T(0.1), controller)
             @test get_qmin(integrator) === T(1 // 5)
-            @test get_EEst(integrator) isa T
             @test integrator.controller_cache.q11 isa T
             @test integrator.controller_cache.errold isa T
+            step!(integrator)
+            @test get_EEst(integrator) isa T
+            @test 0 < get_EEst(integrator) < 1
             solve!(integrator)
             sol = integrator.sol
             @test successful_retcode(sol)
@@ -30,6 +36,16 @@ end
             @test sol.u[end] ≈ T(2.0e-21) rtol = 100eps(T) atol = 0
         end
     end
+
+    prob = ODEProblem((u, p, t) -> -u, 1.0f0, (0.0f0, 1.0f0))
+    tiny_qmin = big(1) // (big(1) << 150)
+    controller = PIController(0.2f0, 0.08f0; qmin = tiny_qmin)
+    integrator = init(prob, Tsit5(); dt = 0.1f0, controller)
+    @test get_qmin(integrator) isa BigFloat
+    @test get_qmin(integrator) == tiny_qmin
+    @test isfinite(inv(get_qmin(integrator)))
+    solve!(integrator)
+    @test successful_retcode(integrator.sol)
 end
 
 @testset "AutoTsit5 stiffness switch" begin

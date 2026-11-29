@@ -829,10 +829,17 @@ end
 
 function setup_controller_cache(alg, cache, controller::PIController, ::Type{E}, disco_probs) where {E}
     QT = _resolved_QT(controller.basic)
-    if controller.basic isa NamedTuple && (QT <: Rational || get(controller.basic, :qmin, nothing) isa Rational)
-        # PI updates store noninteger powers and use the precision of the solve and coefficients.
-        state_type = promote_type(typeof(controller.beta1), SciMLBase.value(E))
-        QT = float(QT <: Rational ? state_type : promote_type(state_type, QT))
+    if controller.basic isa NamedTuple
+        qmin = _override_or_default(controller.basic, Val(:qmin), qmin_default(alg))
+        if qmin isa Rational || QT <: Rational
+            # Use the solve and coefficient precision while retaining the range of the bounds.
+            QT = float(
+                promote_type(
+                    typeof(controller.beta1), SciMLBase.value(E), typeof(qmin),
+                    map(typeof, values(controller.basic))...
+                )
+            )
+        end
     end
     basic = resolve_basic(controller.basic, alg, QT; disco_probs)
     resolved = PIController{typeof(basic), QT}(

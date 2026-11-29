@@ -1,4 +1,5 @@
 using OrdinaryDiffEq, RecursiveArrayTools, Unitful
+using OrdinaryDiffEqCore: PIController
 using LinearAlgebra, Test, ADTypes
 using OrdinaryDiffEqExplicitRK, OrdinaryDiffEqFeagin, OrdinaryDiffEqHighOrderRK,
     OrdinaryDiffEqLowOrderRK, OrdinaryDiffEqRosenbrock, OrdinaryDiffEqSSPRK
@@ -104,5 +105,11 @@ end
             @test sol.t[end] === last(tspan)
             @test first(sol.u[end]) ≈ u0 * exp(-2)
         end
+        controller = PIController(0.14, 0.08; qmin = 1 // 5)
+        sol = solve(prob2, Tsit5(); controller, abstol = 1.0e-9, reltol = 1.0e-9)
+        @test successful_retcode(sol)
+        @test eltype(sol.t) === typeof(first(tspan))
+        @test sol.t[end] === last(tspan)
+        @test sol.u[end] ≈ u0 * exp(-2)
     end
 end
