@@ -218,6 +218,7 @@ mutable struct TestResult
     gpu_abs::Float64      # vs CPU same-solver (informational; see gpu_within_tol)
     gpu_rel::Float64
     gpu_within_tol::Bool  # combined atol/rtol gate vs CPU same-solver (pass/fail)
+    exact_abs::Float64    # worst CPU or GPU error when checked against the exact solution
     cpu_retcode::Union{Nothing, ReturnCode.T}
     gpu_retcode::Union{Nothing, ReturnCode.T}
     cpu_error::Union{Nothing, Exception}
@@ -242,7 +243,14 @@ function build_cases(;
     return cases
 end
 
+implicit_euler_csc(case) = case.solver === ImplicitEuler && case.jac_name == "CSC"
+
 function solve_kwargs(case::TestCase)
+    # First-order integration at the default tolerance can incur more global
+    # error than the agreement test allows, even in this linear DAE.
+    if implicit_euler_csc(case)
+        return (; SOLVE_KWARGS..., reltol = 1.0e-6, abstol = 1.0e-6)
+    end
     # These cases amplify roundoff to O(reltol) at default tolerances (Hairer/Krylov
     # stage predictors; QNDF/QBDF order selection), so a 1e-14 perturbation alone moves
     # the solution past GPU_MATCH_TOL. Converged solves make the CPU/GPU match meaningful.
@@ -251,6 +259,12 @@ function solve_kwargs(case::TestCase)
             case.jac_name == "CSC" && case.solver ∈ (Hairer4, Hairer42)
     ) && return (; SOLVE_KWARGS..., reltol = 1.0e-8, abstol = 1.0e-6)
     return SOLVE_KWARGS
+end
+
+function dae_exact_solution(t)
+    x = exp(-t)
+    y = 3 * exp(-t / 2) - 2 * x
+    return [x, y, x + y, y - x]
 end
 
 function maxerrs(sol_a, sol_b)
@@ -287,7 +301,7 @@ ok(retcode) = retcode === ReturnCode.Success || retcode === ReturnCode.Default
 
 function run_case(case::TestCase)
     result = TestResult(
-        case, NaN, NaN, NaN, NaN, false,
+        case, NaN, NaN, NaN, NaN, false, NaN,
         nothing, nothing, nothing, nothing, :pending
     )
 
@@ -323,6 +337,11 @@ function run_case(case::TestCase)
             result.gpu_abs, result.gpu_rel = maxerrs(sol_gpu, sol_cpu)
             result.gpu_within_tol =
                 within_tol(sol_gpu, sol_cpu, gpu_match_tol(case.solver))
+            if implicit_euler_csc(case)
+                cpu_exact_abs, _ = maxerrs(sol_cpu, dae_exact_solution)
+                gpu_exact_abs, _ = maxerrs(sol_gpu, dae_exact_solution)
+                result.exact_abs = max(cpu_exact_abs, gpu_exact_abs)
+            end
         end
     catch e
         result.gpu_error = e
@@ -483,6 +502,9 @@ end
             @test_skip r.status === :pass
         else
             @test r.status === :pass
+        end
+        if implicit_euler_csc(r.case)
+            @test r.exact_abs ≤ GPU_MATCH_TOL.atol
         end
     end
 end
