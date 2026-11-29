@@ -839,6 +839,10 @@ function setup_controller_cache(alg, cache, controller::PIController, ::Type{E},
                     map(typeof, values(controller.basic))...
                 )
             )
+            if QT === Float16 && qmin isa Rational && qmin > 0 && !isfinite(inv(Float16(qmin)))
+                # The controller also needs to represent the reciprocal of its lower bound.
+                QT = Float32
+            end
         end
     end
     basic = resolve_basic(controller.basic, alg, QT; disco_probs)

@@ -37,15 +37,21 @@ end
         end
     end
 
-    prob = ODEProblem((u, p, t) -> -u, 1.0f0, (0.0f0, 1.0f0))
-    tiny_qmin = big(1) // (big(1) << 150)
-    controller = PIController(0.2f0, 0.08f0; qmin = tiny_qmin)
-    integrator = init(prob, Tsit5(); dt = 0.1f0, controller)
-    @test get_qmin(integrator) isa BigFloat
-    @test get_qmin(integrator) == tiny_qmin
-    @test isfinite(inv(get_qmin(integrator)))
-    solve!(integrator)
-    @test successful_retcode(integrator.sol)
+    @testset "Small positive lower bounds" begin
+        for (T, qmin, cache_type) in (
+                (Float16, 1 // (1 << 30), Float32),
+                (Float32, big(1) // (big(1) << 150), BigFloat),
+            )
+            prob = ODEProblem((u, p, t) -> -u, one(T), (zero(T), one(T)))
+            controller = PIController(T(0.2), T(0.08); qmin)
+            integrator = init(prob, Tsit5(); dt = T(0.1), controller)
+            @test get_qmin(integrator) isa cache_type
+            @test get_qmin(integrator) == qmin
+            @test isfinite(inv(get_qmin(integrator)))
+            solve!(integrator)
+            @test successful_retcode(integrator.sol)
+        end
+    end
 end
 
 @testset "AutoTsit5 stiffness switch" begin
